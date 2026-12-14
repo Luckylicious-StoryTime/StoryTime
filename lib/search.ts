@@ -19,7 +19,6 @@ export type Title = {
 };
 
 const DAY = 60 * 60 * 24;
-const COMIC_OL = ['"graphic novels"', '"comic books, strips, etc."', '"comics & graphic novels"'];
 
 const norm = (s: string) =>
   s.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
@@ -37,34 +36,50 @@ async function getJson(url: string): Promise<any | null> {
   }
 }
 
-/** Open Library: Suche über englische Schlagworte, nur Werke mit deutscher Ausgabe. */
+const olTerms = (k: Keyword) => (k.ol ? k.ol.split("|") : []);
+const olClause = (k: Keyword) => `(${olTerms(k).map((t) => `subject:"${t}"`).join(" OR ")})`;
+
+/** Open Library: Suche über englische Schlagworte, nur Werke mit deutscher Ausgabe.
+ *  Erst Titel, die zu allen Stichworten passen, danach solche, die zu einzelnen passen. */
 async function openLibrary(keys: Keyword[], medium: Medium): Promise<Title[]> {
-  const subjects = keys.filter((k) => k.ol).map((k) => `subject:"${k.ol}"`);
-  if (!subjects.length) return [];
-  let q = `(${subjects.join(" OR ")}) AND language:ger`;
-  if (medium === "comics") q += ` AND (${COMIC_OL.map((s) => `subject:${s}`).join(" OR ")})`;
+  const withOl = keys.filter((k) => k.ol);
+  if (!withOl.length) return [];
   const fields = "key,title,author_name,first_publish_year,cover_i,subject,number_of_pages_median,editions,editions.title,editions.cover_i,editions.language";
-  const url = `https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&fields=${fields}&limit=60&lang=de`;
-  const data = await getJson(url);
-  const docs: any[] = data?.docs ?? [];
-  return docs.map((d) => {
+  const query = (q: string, limit: number) =>
+    getJson(`https://openlibrary.org/search.json?q=${encodeURIComponent(`${q} AND language:ger`)}&fields=${fields}&limit=${limit}&lang=de`);
+  const [all, any] = await Promise.all([
+    withOl.length > 1 ? query(withOl.map(olClause).join(" AND "), 40) : Promise.resolve(null),
+    query(withOl.map(olClause).join(" OR "), 80),
+  ]);
+  const docs: any[] = [...(all?.docs ?? []), ...(any?.docs ?? [])];
+  return docs
+    // Manga gehören nicht zu Storytime.
+    .filter((d) => !(d.subject ?? []).some((s: string) => /manga/i.test(s)))
+    .map((d) => {
     const subj: string[] = (d.subject ?? []).map((s: string) => s.toLowerCase());
     const ed = d.editions?.docs?.find((e: any) => (e.language ?? []).includes("ger")) ?? d.editions?.docs?.[0];
     const coverId = ed?.cover_i ?? d.cover_i;
-    const comic = subj.some((s) => isComicText(s));
     return {
       id: `ol:${d.key}`,
-      title: ed?.title ?? d.title,
+      title: cleanTitle(ed?.title ?? d.title),
       authors: d.author_name ?? [],
       year: d.first_publish_year,
       cover: coverId ? `https://covers.openlibrary.org/b/id/${coverId}-M.jpg` : undefined,
-      medium: comic ? "Comic" : "Buch",
+      medium: "Buch",
       pages: d.number_of_pages_median,
       link: `https://openlibrary.org${d.key}`,
       sources: ["Open Library"],
-      matched: keys.filter((k) => k.ol && subj.some((s) => s.includes(k.ol!))).map((k) => k.de),
+      matched: keys.filter((k) => olTerms(k).some((t) => subj.some((s) => s.includes(t)))).map((k) => k.de),
     } satisfies Title;
   });
+}
+
+/** Entfernt Zusätze wie ". Roman." oder ". Sonderausgabe." am Ende von Katalogtiteln. */
+function cleanTitle(t: string): string {
+  return t
+    .replace(/[.:,]?\s*(roman|sonderausgabe|erzählung(en)?|thriller|meistererzählungen|taschenbuch)\.?\s*$/i, "")
+    .replace(/\.\s*$/, "")
+    .trim();
 }
 
 /** Google Books: Suche im deutschen Text (Titel, Klappentext), nur deutsche Ausgaben. */
@@ -78,7 +93,7 @@ async function googleBooks(keys: Keyword[], medium: Medium): Promise<Title[]> {
   const data = await getJson(url);
   const items: any[] = data?.items ?? [];
   return items
-    .filter((i) => i.volumeInfo?.language === "de")
+    .filter((i) => i.volumeInfo?.language === "de" && !/manga/i.test((i.volumeInfo?.categories ?? []).join(" ")))
     .map((i) => {
       const v = i.volumeInfo;
       const text = [v.title, v.subtitle, v.description, ...(v.categories ?? [])].join(" ").toLowerCase();
@@ -86,7 +101,7 @@ async function googleBooks(keys: Keyword[], medium: Medium): Promise<Title[]> {
       const isbn = (v.industryIdentifiers ?? []).find((x: any) => x.type === "ISBN_13")?.identifier;
       return {
         id: `gb:${i.id}`,
-        title: v.subtitle && v.title.length < 4 ? `${v.title}: ${v.subtitle}` : v.title,
+        title: cleanTitle(v.subtitle && v.title.length < 4 ? `${v.title}: ${v.subtitle}` : v.title),
         authors: v.authors ?? [],
         year: v.publishedDate ? Number(String(v.publishedDate).slice(0, 4)) || undefined : undefined,
         cover: img ? img.replace("http://", "https://").replace("&edge=curl", "") : undefined,
@@ -142,15 +157,29 @@ function formFilter(t: Title, keys: Keyword[]): boolean {
   return true;
 }
 
+/** Höchstens n Titel pro Autor, damit die Liste abwechslungsreich bleibt. */
+function perAuthor(n: number) {
+  const seen = new Map<string, number>();
+  return (t: Title) => {
+    const a = lastName(t.authors[0]) || "?";
+    const c = (seen.get(a) ?? 0) + 1;
+    seen.set(a, c);
+    return c <= n;
+  };
+}
+
 export async function search(words: string[], medium: Medium): Promise<Title[]> {
   const keys = words.map(toKeyword).filter((k) => k.de);
   if (!keys.length) return [];
-  const [ol, gb] = await Promise.all([openLibrary(keys, medium), googleBooks(keys, medium)]);
+  // Open Library verschlagwortet Comics unzuverlässig (Romane mit Comic-Adaption tragen dasselbe Schlagwort).
+  // Comics kommen deshalb nur aus Google Books.
+  const [ol, gb] = await Promise.all([medium === "comics" ? [] : openLibrary(keys, medium), googleBooks(keys, medium)]);
   return merge([gb, ol])
     .filter((t) => (medium === "buecher" ? t.medium === "Buch" : medium === "comics" ? t.medium === "Comic" : true))
     .filter((t) => formFilter(t, keys))
     .map((t) => ({ t, s: t.matched.length * 2 + (t.cover ? 1 : 0) + (t.sources.length > 1 ? 1 : 0) + (t.description ? 0.5 : 0) }))
     .sort((a, b) => b.s - a.s)
-    .slice(0, 40)
-    .map((x) => x.t);
+    .map((x) => x.t)
+    .filter(perAuthor(3))
+    .slice(0, 40);
 }

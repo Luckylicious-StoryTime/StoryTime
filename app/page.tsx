@@ -200,7 +200,7 @@ export default function Home() {
                   ))}
                 </div>
               ) : (
-                !error && <p className="empty">Nichts gefunden. Versuch weniger oder andere Stichworte.</p>
+                !error && <p className="empty">{medium === "comics" ? "Keine Comics gefunden. Comics kommen aus Google Books, und dafür fehlt noch der kostenlose Google-Books-Schlüssel." : "Nichts gefunden. Versuch weniger oder andere Stichworte."}</p>
               )}
             </>
           )}

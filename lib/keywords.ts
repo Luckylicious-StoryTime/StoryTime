@@ -1,5 +1,5 @@
 // Stichworte für die Startseite.
-// "ol" ist das passende englische Schlagwort bei Open Library (dort sind Themen meist englisch erfasst).
+// "ol" sind passende englische Schlagworte bei Open Library, mehrere mit "|" getrennt (dort sind Themen meist englisch erfasst).
 // Ohne "ol" wird das Stichwort nur im deutschen Text bei Google Books gesucht.
 
 export type Keyword = { de: string; ol?: string };
@@ -9,14 +9,14 @@ export const GROUPS: KeywordGroup[] = [
   {
     name: "Genre",
     items: [
-      { de: "Horror", ol: "horror" },
-      { de: "Krimi", ol: "detective and mystery stories" },
-      { de: "Thriller", ol: "thrillers" },
-      { de: "Fantasy", ol: "fantasy" },
-      { de: "Science-Fiction", ol: "science fiction" },
+      { de: "Horror", ol: "horror|horror stories|horror fiction|horror tales" },
+      { de: "Krimi", ol: "detective and mystery stories|crime|murder" },
+      { de: "Thriller", ol: "thrillers|thriller|suspense" },
+      { de: "Fantasy", ol: "fantasy|fantasy fiction" },
+      { de: "Science-Fiction", ol: "science fiction|science-fiction" },
       { de: "Mystery", ol: "mystery" },
       { de: "Abenteuer", ol: "adventure" },
-      { de: "Liebesgeschichte", ol: "love stories" },
+      { de: "Liebesgeschichte", ol: "love stories|love|romance" },
       { de: "Historisch", ol: "historical fiction" },
       { de: "Humor", ol: "humor" },
       { de: "Dystopie", ol: "dystopias" },
@@ -31,7 +31,7 @@ export const GROUPS: KeywordGroup[] = [
     name: "Stimmung",
     items: [
       { de: "Düster", ol: "dark fantasy" },
-      { de: "Gruselig", ol: "ghost stories" },
+      { de: "Gruselig", ol: "ghost stories|horror|supernatural" },
       { de: "Spannend", ol: "suspense" },
       { de: "Cozy", ol: "cozy mystery" },
       { de: "Herzerwärmend" },
@@ -47,9 +47,9 @@ export const GROUPS: KeywordGroup[] = [
   {
     name: "Schauplatz",
     items: [
-      { de: "Kleinstadt", ol: "small town" },
+      { de: "Kleinstadt", ol: "small town|small towns|small town life|city and town life" },
       { de: "Großstadt", ol: "city and town life" },
-      { de: "Dorf", ol: "villages" },
+      { de: "Dorf", ol: "villages|village life|country life" },
       { de: "Wald", ol: "forests" },
       { de: "Meer", ol: "sea stories" },
       { de: "Insel", ol: "islands" },
@@ -78,18 +78,18 @@ export const GROUPS: KeywordGroup[] = [
   {
     name: "Thema",
     items: [
-      { de: "Coming-of-Age", ol: "coming of age" },
-      { de: "Freundschaft", ol: "friendship" },
+      { de: "Coming-of-Age", ol: "coming of age|bildungsromans|teenagers" },
+      { de: "Freundschaft", ol: "friendship|friends" },
       { de: "Familie", ol: "families" },
       { de: "Außenseiter", ol: "outsiders" },
       { de: "Erste Liebe", ol: "first loves" },
       { de: "Rache", ol: "revenge" },
       { de: "Zeitreise", ol: "time travel" },
       { de: "Überleben", ol: "survival" },
-      { de: "Magie", ol: "magic" },
-      { de: "Geister", ol: "ghosts" },
-      { de: "Vampire", ol: "vampires" },
-      { de: "Hexen", ol: "witches" },
+      { de: "Magie", ol: "magic|wizards" },
+      { de: "Geister", ol: "ghosts|ghost stories|haunted houses" },
+      { de: "Vampire", ol: "vampires|vampire" },
+      { de: "Hexen", ol: "witches|witchcraft" },
       { de: "Serienmörder", ol: "serial murderers" },
       { de: "Verschwörung", ol: "conspiracies" },
     ],
