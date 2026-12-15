@@ -130,7 +130,7 @@ export async function POST(req: Request) {
 export async function GET(req: Request) {
   const q = new URL(req.url).searchParams.get("q") ?? "";
   const key = process.env.GOOGLE_BOOKS_API_KEY ? `&key=${process.env.GOOGLE_BOOKS_API_KEY}` : "";
-  const r = await fetch(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&langRestrict=de&printType=books&maxResults=10${key}`, { cache: "no-store" });
+  const r = await fetch(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&langRestrict=de&printType=books&maxResults=40${key}`, { cache: "no-store" });
   const d: any = await r.json().catch(() => null);
-  return NextResponse.json({ status: r.status, err: d?.error?.message, total: d?.totalItems, items: (d?.items ?? []).map((i: any) => [i.volumeInfo?.title, i.volumeInfo?.authors, i.volumeInfo?.language]) });
+  return NextResponse.json({ status: r.status, err: d?.error?.message, total: d?.totalItems, items: (d?.items ?? []).map((i: any) => [i.volumeInfo?.title, i.volumeInfo?.publisher, i.volumeInfo?.language]).filter((x: any) => x[2] === "de") });
 }
