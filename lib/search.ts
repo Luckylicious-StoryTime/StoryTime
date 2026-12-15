@@ -120,9 +120,18 @@ const isManga = (i: any) => {
   return /manga/i.test([v.title, v.publisher, ...(v.categories ?? [])].join(" "));
 };
 
+/** Haus- und Seminararbeiten, Sachbücher über Film/Literatur usw. sind keine Lesevorschläge. */
+const isAcademic = (i: any) => {
+  const v = i.volumeInfo ?? {};
+  return (
+    /grin verlag|diplomica|studienarbeit|transcript verlag|springer/i.test(v.publisher ?? "") ||
+    /^(social science|literary criticism|performing arts|education|philosophy|psychology|language arts)/i.test((v.categories ?? []).join(" "))
+  );
+};
+
 async function gbItems(q: string): Promise<any[]> {
   const data = await getJson(gbUrl(q));
-  return (data?.items ?? []).filter((i: any) => i.volumeInfo?.language === "de" && !isManga(i));
+  return (data?.items ?? []).filter((i: any) => i.volumeInfo?.language === "de" && !isManga(i) && !isAcademic(i));
 }
 
 /** Google Books: Suche im deutschen Text (Titel, Klappentext), nur deutsche Ausgaben. */
