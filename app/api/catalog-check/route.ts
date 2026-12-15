@@ -55,22 +55,36 @@ async function openLibrary(s: Seed): Promise<Partial<Row> | null> {
   return null;
 }
 
-async function googleBooks(s: Seed): Promise<Partial<Row> | null> {
+// Google Books ignoriert die Sprachauswahl oft; bei Comics findet man die deutsche Ausgabe zuverlässig über den Verlag.
+const COMIC_PUBLISHERS = ["Carlsen", "Splitter", '"Cross Cult"', "Panini", "Egmont", "Reprodukt", "avant", '"Schreiber & Leser"', "Ehapa", "Dantes", "Toonfish", "Popcorn", '"Skinless Crow"', "Hinstorff"];
+
+async function gbHits(q: string, s: Seed): Promise<any[]> {
   const key = process.env.GOOGLE_BOOKS_API_KEY ? `&key=${process.env.GOOGLE_BOOKS_API_KEY}` : "";
-  const q = `intitle:"${core(s.title)}" inauthor:${last(s.author)}`;
-  const d: any = await json(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&langRestrict=de&printType=books&maxResults=15${key}`);
-  const hits = (d?.items ?? [])
+  const d: any = await json(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&langRestrict=de&printType=books&maxResults=40${key}`);
+  const ln = norm(last(s.author));
+  return (d?.items ?? [])
     .map((i: any) => ({ id: i.id, v: i.volumeInfo }))
     .filter(
       (h: any) =>
         h.v?.language === "de" &&
         matches(`${h.v.title} ${h.v.subtitle ?? ""}`, s.title) &&
+        (!h.v.authors?.length || h.v.authors.some((a: string) => norm(a).includes(ln))) &&
         !/manga/i.test(`${h.v.title} ${h.v.publisher ?? ""} ${(h.v.categories ?? []).join(" ")}`),
     );
+}
+
+async function googleBooks(s: Seed): Promise<Partial<Row> | null> {
+  let hits = await gbHits(`intitle:"${core(s.title)}" inauthor:${last(s.author)}`, s);
+  if (!hits.length && s.m === "Comic") {
+    for (const p of COMIC_PUBLISHERS) {
+      hits = await gbHits(`${core(s.title)} inpublisher:${p}`, s);
+      if (hits.length) break;
+    }
+  }
   if (!hits.length) return null;
   // Bei Reihen den niedrigsten Band nehmen, sonst den Eintrag mit Cover und Klappentext.
   const vol = (h: any) => Number((`${h.v.title} ${h.v.subtitle ?? ""}`.match(/(?:band|bd\.?|vol\.?|teil|#)?\s*(\d{1,3})\b/i) ?? [])[1] ?? 0);
-  const score = (h: any) => (h.v.imageLinks ? 4 : 0) + (h.v.description ? 2 : 0) + (s.m === "Comic" ? -Math.min(vol(h), 50) / 10 : 0);
+  const score = (h: any) => (h.v.imageLinks ? 4 : 0) + (h.v.description ? 2 : 0) + (h.v.publisher ? 1 : 0) + (s.m === "Comic" ? -Math.min(vol(h), 50) / 10 : 0);
   const v = hits.sort((a: any, b: any) => score(b) - score(a))[0].v;
   return {
     authors: (v.authors ?? [s.author]).slice(0, 3),
@@ -126,11 +140,3 @@ export async function POST(req: Request) {
   return NextResponse.json(rows, { headers: { "Cache-Control": "no-store" } });
 }
 
-// Vorübergehend zur Fehlersuche: rohe Google-Books-Antwort.
-export async function GET(req: Request) {
-  const q = new URL(req.url).searchParams.get("q") ?? "";
-  const key = process.env.GOOGLE_BOOKS_API_KEY ? `&key=${process.env.GOOGLE_BOOKS_API_KEY}` : "";
-  const r = await fetch(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&langRestrict=de&printType=books&maxResults=40${key}`, { cache: "no-store" });
-  const d: any = await r.json().catch(() => null);
-  return NextResponse.json({ status: r.status, err: d?.error?.message, total: d?.totalItems, items: (d?.items ?? []).map((i: any) => [i.volumeInfo?.title, i.volumeInfo?.publisher, i.volumeInfo?.language]).filter((x: any) => x[2] === "de") });
-}
