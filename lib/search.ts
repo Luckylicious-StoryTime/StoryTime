@@ -47,14 +47,19 @@ async function openLibrary(keys: Keyword[], medium: Medium): Promise<Title[]> {
   const fields = "key,title,author_name,first_publish_year,cover_i,subject,number_of_pages_median,editions,editions.title,editions.cover_i,editions.language";
   const query = (q: string, limit: number) =>
     getJson(`https://openlibrary.org/search.json?q=${encodeURIComponent(`${q} AND language:ger`)}&fields=${fields}&limit=${limit}&lang=de`);
-  const [all, any] = await Promise.all([
-    withOl.length > 1 ? query(withOl.map(olClause).join(" AND "), 40) : Promise.resolve(null),
-    query(withOl.map(olClause).join(" OR "), 80),
+  const and = withOl.map(olClause).join(" AND ");
+  const or = withOl.map(olClause).join(" OR ");
+  const recent = "first_publish_year:[2005 TO 9999]";
+  const [allNew, all, anyNew, any] = await Promise.all([
+    withOl.length > 1 ? query(`${and} AND ${recent}`, 40) : Promise.resolve(null),
+    withOl.length > 1 ? query(and, 30) : Promise.resolve(null),
+    query(`(${or}) AND ${recent}`, 60),
+    query(or, 40),
   ]);
-  const docs: any[] = [...(all?.docs ?? []), ...(any?.docs ?? [])];
+  const docs: any[] = [allNew, all, anyNew, any].flatMap((r) => r?.docs ?? []);
   return docs
-    // Manga gehören nicht zu Storytime.
-    .filter((d) => !(d.subject ?? []).some((s: string) => /manga/i.test(s)))
+    // Manga und Kinder-/Jugendbücher gehören nicht zu Storytime.
+    .filter((d) => !(d.subject ?? []).some((s: string) => /manga|juvenile|children's|young adult/i.test(s)))
     .map((d) => {
     const subj: string[] = (d.subject ?? []).map((s: string) => s.toLowerCase());
     const ed = d.editions?.docs?.find((e: any) => (e.language ?? []).includes("ger")) ?? d.editions?.docs?.[0];
@@ -97,7 +102,10 @@ function gbTitle(i: any, keys: Keyword[], comic: boolean): Title {
   const img: string | undefined = v.imageLinks?.thumbnail ?? v.imageLinks?.smallThumbnail;
   const isbn = (v.industryIdentifiers ?? []).find((x: any) => x.type === "ISBN_13")?.identifier;
   // Bei Comic-Verlagen gilt alles als Comic, außer der Katalog nennt es ausdrücklich Roman/Belletristik.
-  const isComic = isComicText(cats) || (comic && !/^(fiction|juvenile fiction|games|art|social science)/i.test(cats));
+  // Comic-Verlage wie Cross Cult machen auch Romane: ohne Kategorie zählt es nur als Comic, wenn der Text danach klingt.
+  const comicHints = /comic|graphic novel|zeichn|illustr|album|band \d|#\d|sammelband|paperback/i.test(text);
+  const novelHints = /\broman\b|romantasy|bestseller-autorin|erstauflage mit|farbschnitt/i.test(text);
+  const isComic = isComicText(cats) || (comic && !cats && comicHints && !novelHints);
   return {
     id: `gb:${i.id}`,
     title: cleanTitle(v.subtitle && v.title.length < 4 ? `${v.title}: ${v.subtitle}` : v.title),
@@ -125,7 +133,7 @@ const isAcademic = (i: any) => {
   const v = i.volumeInfo ?? {};
   return (
     /grin verlag|diplomica|studienarbeit|transcript verlag|springer/i.test(v.publisher ?? "") ||
-    /^(social science|literary criticism|performing arts|education|philosophy|psychology|language arts)/i.test((v.categories ?? []).join(" "))
+    /^(social science|literary criticism|performing arts|education|philosophy|psychology|language arts|juvenile|young adult)/i.test((v.categories ?? []).join(" "))
   );
 };
 
@@ -206,6 +214,16 @@ function perAuthor(n: number) {
   };
 }
 
+/** Neuere Titel nach oben, sehr alte nach unten – außer man sucht ausdrücklich Klassiker. */
+function recency(t: Title, keys: Keyword[]): number {
+  if (keys.some((k) => k.de.toLowerCase() === "klassiker") || !t.year) return 0;
+  if (t.year >= 2018) return 3;
+  if (t.year >= 2010) return 2;
+  if (t.year >= 2000) return 1;
+  if (t.year < 1980) return -2;
+  return 0;
+}
+
 export async function search(words: string[], medium: Medium): Promise<Title[]> {
   const keys = words.map(toKeyword).filter((k) => k.de);
   if (!keys.length) return [];
@@ -215,7 +233,8 @@ export async function search(words: string[], medium: Medium): Promise<Title[]> 
   return merge([gb, ol])
     .filter((t) => (medium === "buecher" ? t.medium === "Buch" : medium === "comics" ? t.medium === "Comic" : true))
     .filter((t) => formFilter(t, keys))
-    .map((t) => ({ t, s: t.matched.length * 2 + (t.cover ? 1 : 0) + (t.sources.length > 1 ? 1 : 0) + (t.description ? 0.5 : 0) }))
+    .filter((t) => t.matched.length > 0)
+    .map((t) => ({ t, s: t.matched.length * 2 + (t.cover ? 1 : 0) + (t.sources.length > 1 ? 1 : 0) + (t.description ? 0.5 : 0) + recency(t, keys) }))
     .sort((a, b) => b.s - a.s)
     .map((x) => x.t)
     .filter(perAuthor(3))
