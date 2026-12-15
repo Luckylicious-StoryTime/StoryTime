@@ -60,7 +60,8 @@ const xmlText = (s: string) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").rep
 
 async function dnb(s: Seed): Promise<Partial<Row> | null> {
   const ln = last(s.author);
-  const q = `tit="${core(s.title).replace(/"/g, "")}" and per=${ln}`;
+  // Originaltitel mit Umlauten schicken: Die DNB findet "Gesprache" nicht als "Gespräche".
+  const q = `tit="${s.title.split(/ [–-] |: /)[0].replace(/"/g, "").trim()}" and per=${ln}`;
   const url = `https://services.dnb.de/sru/dnb?version=1.1&operation=searchRetrieve&recordSchema=oai_dc&maximumRecords=10&query=${encodeURIComponent(q)}`;
   let xml = "";
   for (let i = 0; i < 2 && !xml; i++) {
