@@ -26,7 +26,8 @@ async function json(url: string, tries = 3): Promise<any> {
   for (let i = 0; i < tries; i++) {
     const r = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(12000) }).catch(() => null);
     if (r?.ok) return r.json();
-    if (r && r.status !== 429 && r.status < 500) return null;
+    // 403/429 = Kontingent erschöpft oder zu schnell: später noch einmal versuchen, nicht als "gibt es nicht" werten.
+    if (r && r.status !== 429 && r.status !== 403 && r.status < 500) return null;
     await sleep(1500 * (i + 1));
   }
   throw new Busy();
@@ -85,7 +86,7 @@ async function googleBooks(s: Seed): Promise<Partial<Row> | null> {
 
 async function check(s: Seed): Promise<Row | { error: true } | null> {
   let busy = false;
-  const ol = s.m === "Buch" ? await openLibrary(s).catch((e) => ((busy = e instanceof Busy), null)) : null;
+  const ol = await openLibrary(s).catch((e) => ((busy = e instanceof Busy), null));
   const gb = await googleBooks(s).catch((e) => ((busy = busy || e instanceof Busy), null));
   if (!ol && !gb) return busy ? { error: true } : null;
   // Open Library hat das Erscheinungsjahr des Originals und größere Cover, Google Books den Klappentext.
