@@ -19,9 +19,17 @@ const matches = (cand: string, want: string) => {
   return !!w && (c.includes(w) || (c.length > 3 && w.includes(c)));
 };
 
-async function json(url: string) {
-  const r = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(12000) });
-  return r.ok ? r.json() : null;
+class Busy extends Error {}
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function json(url: string, tries = 3): Promise<any> {
+  for (let i = 0; i < tries; i++) {
+    const r = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(12000) }).catch(() => null);
+    if (r?.ok) return r.json();
+    if (r && r.status !== 429 && r.status < 500) return null;
+    await sleep(1500 * (i + 1));
+  }
+  throw new Busy();
 }
 
 async function openLibrary(s: Seed): Promise<Partial<Row> | null> {
@@ -75,10 +83,11 @@ async function googleBooks(s: Seed): Promise<Partial<Row> | null> {
   };
 }
 
-async function check(s: Seed): Promise<Row | null> {
-  const ol = s.m === "Buch" ? await openLibrary(s).catch(() => null) : null;
-  const gb = await googleBooks(s).catch(() => null);
-  if (!ol && !gb) return null;
+async function check(s: Seed): Promise<Row | { error: true } | null> {
+  let busy = false;
+  const ol = s.m === "Buch" ? await openLibrary(s).catch((e) => ((busy = e instanceof Busy), null)) : null;
+  const gb = await googleBooks(s).catch((e) => ((busy = busy || e instanceof Busy), null));
+  if (!ol && !gb) return busy ? { error: true } : null;
   // Open Library hat das Erscheinungsjahr des Originals und größere Cover, Google Books den Klappentext.
   const keep = (o: Partial<Row> | null) => Object.fromEntries(Object.entries(o ?? {}).filter(([, v]) => v != null));
   const f: Partial<Row> = { ...keep(gb), ...keep(ol), description: gb?.description ?? null };
@@ -102,6 +111,16 @@ export const maxDuration = 60;
 
 export async function POST(req: Request) {
   const seeds: Seed[] = (((await req.json().catch(() => [])) ?? []) as Seed[]).slice(0, 20);
-  const rows = await Promise.all(seeds.map((s) => check(s).catch(() => null)));
+  // Nicht alle gleichzeitig, sonst bremst Google Books.
+  const rows: (Row | { error: true } | null)[] = new Array(seeds.length).fill(null);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: 4 }, async () => {
+      while (next < seeds.length) {
+        const i = next++;
+        rows[i] = await check(seeds[i]).catch(() => ({ error: true as const }));
+      }
+    }),
+  );
   return NextResponse.json(rows, { headers: { "Cache-Control": "no-store" } });
 }
