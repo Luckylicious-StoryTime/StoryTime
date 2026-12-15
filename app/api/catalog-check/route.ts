@@ -22,7 +22,7 @@ const matches = (cand: string, want: string) => {
 class Busy extends Error {}
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function json(url: string, tries = 3): Promise<any> {
+async function json(url: string, tries = 2): Promise<any> {
   for (let i = 0; i < tries; i++) {
     const r = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(12000) }).catch(() => null);
     if (r?.ok) return r.json();
@@ -73,7 +73,20 @@ async function gbHits(q: string, s: Seed): Promise<any[]> {
     );
 }
 
+// Ist das Google-Kontingent erschöpft, nicht bei jedem Titel neu anfragen.
+let gbDownUntil = 0;
+
 async function googleBooks(s: Seed): Promise<Partial<Row> | null> {
+  if (Date.now() < gbDownUntil) throw new Busy();
+  try {
+    return await googleBooksInner(s);
+  } catch (e) {
+    if (e instanceof Busy) gbDownUntil = Date.now() + 10 * 60 * 1000;
+    throw e;
+  }
+}
+
+async function googleBooksInner(s: Seed): Promise<Partial<Row> | null> {
   let hits = await gbHits(`intitle:"${core(s.title)}" inauthor:${last(s.author)}`, s);
   if (!hits.length && s.m === "Comic") {
     for (const p of COMIC_PUBLISHERS) {
