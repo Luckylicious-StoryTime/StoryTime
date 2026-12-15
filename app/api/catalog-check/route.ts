@@ -89,10 +89,13 @@ async function googleBooks(s: Seed): Promise<Partial<Row> | null> {
 async function googleBooksInner(s: Seed): Promise<Partial<Row> | null> {
   let hits = await gbHits(`intitle:"${core(s.title)}" inauthor:${last(s.author)}`, s);
   if (!hits.length && s.m === "Comic") {
-    for (const p of COMIC_PUBLISHERS) {
-      hits = await gbHits(`${core(s.title)} inpublisher:${p}`, s);
-      if (hits.length) break;
-    }
+    // Eine Abfrage nach Titel statt einer pro Verlag (spart das Google-Tageskontingent);
+    // dann nur Treffer deutscher Comic-Verlage behalten.
+    const pubs = COMIC_PUBLISHERS.map((p) => norm(p.replace(/"/g, "")));
+    hits = (await gbHits(`intitle:"${core(s.title)}"`, s)).filter((h: any) => {
+      const pub = norm(h.v.publisher ?? "");
+      return pubs.some((p) => pub.includes(p));
+    });
   }
   if (!hits.length) return null;
   // Bei Reihen den niedrigsten Band nehmen, sonst den Eintrag mit Cover und Klappentext.
