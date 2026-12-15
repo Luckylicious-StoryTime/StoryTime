@@ -45,7 +45,7 @@ function ResultGrid({ items, onOpen, shelfIds }: { items: Title[]; onOpen: (t: T
           <div className="ci">
             <b className="tt">{t.title}</b>
             <span className="by">{t.authors.slice(0, 2).join(", ")}{t.year ? ` · ${t.year}` : ""}</span>
-            {t.matched.length > 0 && <span className="why">Passt zu: {t.matched.join(", ")}</span>}
+            {t.reason ? <span className="why">{t.reason}</span> : t.matched.length > 0 && <span className="why">Passt zu: {t.matched.join(", ")}</span>}
             <span className="tag">{shelfIds.get(t.id) ? STATUS_LABEL[shelfIds.get(t.id)!] : t.medium}</span>
           </div>
         </button>

@@ -1,4 +1,5 @@
 import { FORM_ONLY, toKeyword, type Keyword } from "./keywords";
+import { aiRefine } from "./ai";
 
 export type Medium = "alle" | "buecher" | "comics";
 
@@ -16,6 +17,8 @@ export type Title = {
   link: string;
   sources: string[];
   matched: string[];
+  /** Kurze Begründung der KI, warum der Titel passt. */
+  reason?: string;
 };
 
 const DAY = 60 * 60 * 24;
@@ -95,7 +98,7 @@ function gbUrl(q: string): string {
   return `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&langRestrict=de&printType=books&maxResults=40${key}`;
 }
 
-function gbTitle(i: any, keys: Keyword[], comic: boolean): Title {
+export function gbTitle(i: any, keys: Keyword[], comic: boolean): Title {
   const v = i.volumeInfo;
   const cats = (v.categories ?? []).join(" ");
   const text = [v.title, v.subtitle, v.description, cats].join(" ").toLowerCase();
@@ -137,7 +140,7 @@ const isAcademic = (i: any) => {
   );
 };
 
-async function gbItems(q: string): Promise<any[]> {
+export async function gbItems(q: string): Promise<any[]> {
   const data = await getJson(gbUrl(q));
   return (data?.items ?? []).filter((i: any) => i.volumeInfo?.language === "de" && !isManga(i) && !isAcademic(i));
 }
@@ -224,9 +227,7 @@ function recency(t: Title, keys: Keyword[]): number {
   return 0;
 }
 
-export async function search(words: string[], medium: Medium): Promise<Title[]> {
-  const keys = words.map(toKeyword).filter((k) => k.de);
-  if (!keys.length) return [];
+async function catalogSearch(keys: Keyword[], medium: Medium): Promise<Title[]> {
   // Open Library verschlagwortet Comics unzuverlässig (Romane mit Comic-Adaption tragen dasselbe Schlagwort).
   // Comics kommen deshalb nur aus Google Books.
   const [ol, gb] = await Promise.all([medium === "comics" ? [] : openLibrary(keys, medium), googleBooks(keys, medium)]);
@@ -237,6 +238,13 @@ export async function search(words: string[], medium: Medium): Promise<Title[]> 
     .map((t) => ({ t, s: t.matched.length * 2 + (t.cover ? 1 : 0) + (t.sources.length > 1 ? 1 : 0) + (t.description ? 0.5 : 0) + recency(t, keys) }))
     .sort((a, b) => b.s - a.s)
     .map((x) => x.t)
-    .filter(perAuthor(3))
-    .slice(0, 40);
+    .filter(perAuthor(3));
+}
+
+export async function search(words: string[], medium: Medium): Promise<Title[]> {
+  const keys = words.map(toKeyword).filter((k) => k.de);
+  if (!keys.length) return [];
+  const found = await catalogSearch(keys, medium);
+  const refined = await aiRefine(keys, medium, found.slice(0, 60)).catch(() => null);
+  return (refined ?? found).slice(0, 40);
 }

@@ -47,6 +47,7 @@ export function Detail({ book, item, loggedIn, onStatus, onRemove, onSuggest, on
               .filter(Boolean)
               .map((v) => <span key={v as string}>{v}</span>)}
           </div>
+          {full?.reason && <p className="why"><b>Warum es passt:</b> {full.reason}</p>}
           {full?.description ? <p className="desc">{full.description}</p> : full ? <p className="by">Kein Klappentext im Katalog.</p> : null}
           {book.link && <p className="by"><a href={book.link} target="_blank" rel="noopener noreferrer">Im Katalog ansehen</a></p>}
 
