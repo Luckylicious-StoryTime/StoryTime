@@ -82,39 +82,68 @@ function cleanTitle(t: string): string {
     .trim();
 }
 
+/** Deutsche Comic-Verlage. Google Books verschlagwortet Comics kaum, über den Verlag findet man sie zuverlässig. */
+const COMIC_PUBLISHERS = ["Splitter", '"Cross Cult"', "Egmont", "Reprodukt", "avant-verlag", '"Schreiber & Leser"', '"Panini Comics"'];
+
+function gbUrl(q: string): string {
+  const key = process.env.GOOGLE_BOOKS_API_KEY ? `&key=${process.env.GOOGLE_BOOKS_API_KEY}` : "";
+  return `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&langRestrict=de&printType=books&maxResults=40${key}`;
+}
+
+function gbTitle(i: any, keys: Keyword[], comic: boolean): Title {
+  const v = i.volumeInfo;
+  const cats = (v.categories ?? []).join(" ");
+  const text = [v.title, v.subtitle, v.description, cats].join(" ").toLowerCase();
+  const img: string | undefined = v.imageLinks?.thumbnail ?? v.imageLinks?.smallThumbnail;
+  const isbn = (v.industryIdentifiers ?? []).find((x: any) => x.type === "ISBN_13")?.identifier;
+  // Bei Comic-Verlagen gilt alles als Comic, außer der Katalog nennt es ausdrücklich Roman/Belletristik.
+  const isComic = isComicText(cats) || (comic && !/^(fiction|juvenile fiction|games|art|social science)/i.test(cats));
+  return {
+    id: `gb:${i.id}`,
+    title: cleanTitle(v.subtitle && v.title.length < 4 ? `${v.title}: ${v.subtitle}` : v.title),
+    authors: v.authors ?? [],
+    year: v.publishedDate ? Number(String(v.publishedDate).slice(0, 4)) || undefined : undefined,
+    cover: img ? img.replace("http://", "https://").replace("&edge=curl", "") : undefined,
+    medium: isComic ? "Comic" : "Buch",
+    description: v.description,
+    pages: v.pageCount,
+    publisher: v.publisher,
+    isbn,
+    link: v.infoLink ?? `https://books.google.de/books?id=${i.id}`,
+    sources: ["Google Books"],
+    matched: keys.filter((k) => text.includes(k.de.toLowerCase())).map((k) => k.de),
+  };
+}
+
+const isManga = (i: any) => {
+  const v = i.volumeInfo ?? {};
+  return /manga/i.test([v.title, v.publisher, ...(v.categories ?? [])].join(" "));
+};
+
+async function gbItems(q: string): Promise<any[]> {
+  const data = await getJson(gbUrl(q));
+  return (data?.items ?? []).filter((i: any) => i.volumeInfo?.language === "de" && !isManga(i));
+}
+
 /** Google Books: Suche im deutschen Text (Titel, Klappentext), nur deutsche Ausgaben. */
 async function googleBooks(keys: Keyword[], medium: Medium): Promise<Title[]> {
   const words = keys.filter((k) => !FORM_ONLY.has(k.de.toLowerCase())).map((k) => k.de);
   if (!words.length) return [];
-  let q = words.join(" ");
-  if (medium === "comics") q += " subject:comics";
-  const key = process.env.GOOGLE_BOOKS_API_KEY ? `&key=${process.env.GOOGLE_BOOKS_API_KEY}` : "";
-  const url = `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&langRestrict=de&printType=books&maxResults=40${key}`;
-  const data = await getJson(url);
-  const items: any[] = data?.items ?? [];
-  return items
-    .filter((i) => i.volumeInfo?.language === "de" && !/manga/i.test((i.volumeInfo?.categories ?? []).join(" ")))
-    .map((i) => {
-      const v = i.volumeInfo;
-      const text = [v.title, v.subtitle, v.description, ...(v.categories ?? [])].join(" ").toLowerCase();
-      const img: string | undefined = v.imageLinks?.thumbnail ?? v.imageLinks?.smallThumbnail;
-      const isbn = (v.industryIdentifiers ?? []).find((x: any) => x.type === "ISBN_13")?.identifier;
-      return {
-        id: `gb:${i.id}`,
-        title: cleanTitle(v.subtitle && v.title.length < 4 ? `${v.title}: ${v.subtitle}` : v.title),
-        authors: v.authors ?? [],
-        year: v.publishedDate ? Number(String(v.publishedDate).slice(0, 4)) || undefined : undefined,
-        cover: img ? img.replace("http://", "https://").replace("&edge=curl", "") : undefined,
-        medium: isComicText((v.categories ?? []).join(" ")) ? "Comic" : "Buch",
-        description: v.description,
-        pages: v.pageCount,
-        publisher: v.publisher,
-        isbn,
-        link: v.infoLink ?? `https://books.google.de/books?id=${i.id}`,
-        sources: ["Google Books"],
-        matched: keys.filter((k) => text.includes(k.de.toLowerCase())).map((k) => k.de),
-      } satisfies Title;
-    });
+  const out: Title[] = [];
+  if (medium !== "comics") {
+    out.push(...(await gbItems(words.join(" "))).map((i) => gbTitle(i, keys, false)));
+  }
+  if (medium !== "buecher") {
+    const comics = (q: string) =>
+      Promise.all(COMIC_PUBLISHERS.map((p) => gbItems(`${q} inpublisher:${p}`))).then((r) => r.flat());
+    let items = await comics(words.join(" "));
+    // Passt nichts zu allen Stichworten zusammen, suchen wir jedes einzeln.
+    if (items.length < 10 && words.length > 1) {
+      items = items.concat((await Promise.all(words.map(comics))).flat());
+    }
+    out.push(...items.map((i) => gbTitle(i, keys, true)));
+  }
+  return out;
 }
 
 function merge(lists: Title[][]): Title[] {
