@@ -44,7 +44,10 @@ const olClause = (k: Keyword) => `(${olTerms(k).map((t) => `subject:"${t}"`).joi
 
 /** Open Library: Suche über englische Schlagworte, nur Werke mit deutscher Ausgabe.
  *  Erst Titel, die zu allen Stichworten passen, danach solche, die zu einzelnen passen. */
+const wantsYoung = (keys: Keyword[]) => keys.some((k) => k.de === "Jugendbuch" || k.de === "Kinderbuch");
+
 async function openLibrary(keys: Keyword[], medium: Medium): Promise<Title[]> {
+  const young = wantsYoung(keys);
   const withOl = keys.filter((k) => k.ol);
   if (!withOl.length) return [];
   const fields = "key,title,author_name,first_publish_year,cover_i,subject,number_of_pages_median,editions,editions.title,editions.cover_i,editions.language";
@@ -62,7 +65,7 @@ async function openLibrary(keys: Keyword[], medium: Medium): Promise<Title[]> {
   const docs: any[] = [allNew, all, anyNew, any].flatMap((r) => r?.docs ?? []);
   return docs
     // Manga und Kinder-/Jugendbücher gehören nicht zu Storytime.
-    .filter((d) => !(d.subject ?? []).some((s: string) => /manga|juvenile|children's|young adult/i.test(s)))
+    .filter((d) => !(d.subject ?? []).some((s: string) => (young ? /manga/i : /manga|juvenile|children's|young adult/i).test(s)))
     .map((d) => {
     const subj: string[] = (d.subject ?? []).map((s: string) => s.toLowerCase());
     const ed = d.editions?.docs?.find((e: any) => (e.language ?? []).includes("ger")) ?? d.editions?.docs?.[0];
@@ -132,17 +135,17 @@ const isManga = (i: any) => {
 };
 
 /** Haus- und Seminararbeiten, Sachbücher über Film/Literatur usw. sind keine Lesevorschläge. */
-const isAcademic = (i: any) => {
+const isAcademic = (i: any, young = false) => {
   const v = i.volumeInfo ?? {};
   return (
     /grin verlag|diplomica|studienarbeit|transcript verlag|springer/i.test(v.publisher ?? "") ||
-    /^(social science|literary criticism|performing arts|education|philosophy|psychology|language arts|juvenile|young adult)/i.test((v.categories ?? []).join(" "))
+    new RegExp(`^(social science|literary criticism|performing arts|education|philosophy|psychology|language arts${young ? "" : "|juvenile|young adult"})`, "i").test((v.categories ?? []).join(" "))
   );
 };
 
-export async function gbItems(q: string): Promise<any[]> {
+export async function gbItems(q: string, young = false): Promise<any[]> {
   const data = await getJson(gbUrl(q));
-  return (data?.items ?? []).filter((i: any) => i.volumeInfo?.language === "de" && !isManga(i) && !isAcademic(i));
+  return (data?.items ?? []).filter((i: any) => i.volumeInfo?.language === "de" && !isManga(i) && !isAcademic(i, young));
 }
 
 /** Google Books: Suche im deutschen Text (Titel, Klappentext), nur deutsche Ausgaben. */
@@ -151,11 +154,11 @@ async function googleBooks(keys: Keyword[], medium: Medium): Promise<Title[]> {
   if (!words.length) return [];
   const out: Title[] = [];
   if (medium !== "comics") {
-    out.push(...(await gbItems(words.join(" "))).map((i) => gbTitle(i, keys, false)));
+    out.push(...(await gbItems(words.join(" "), wantsYoung(keys))).map((i) => gbTitle(i, keys, false)));
   }
   if (medium !== "buecher") {
     const comics = (q: string) =>
-      Promise.all(COMIC_PUBLISHERS.map((p) => gbItems(`${q} inpublisher:${p}`))).then((r) => r.flat());
+      Promise.all(COMIC_PUBLISHERS.map((p) => gbItems(`${q} inpublisher:${p}`, wantsYoung(keys)))).then((r) => r.flat());
     let items = await comics(words.join(" "));
     // Passt nichts zu allen Stichworten zusammen, suchen wir jedes einzeln.
     if (items.length < 10 && words.length > 1) {
@@ -265,15 +268,15 @@ async function library(keys: Keyword[], medium: Medium): Promise<Title[]> {
 export async function search(words: string[], medium: Medium): Promise<Title[]> {
   const keys = words.map(toKeyword).filter((k) => k.de);
   if (!keys.length) return [];
-  const own = (await library(keys, medium).catch(() => [] as Title[])).filter((t) => formFilter(t, keys));
-  // Bibliothek zuerst (passt alle Stichworte am besten), danach füllen Katalogtreffer auf.
-  const all = own.filter((t) => t.matched.length === keys.length);
-  const some = own.filter((t) => t.matched.length < keys.length);
-  let out = all.concat(some);
-  if (all.length < 24) {
-    const seen = new Set(out.map((t) => keyOf(t)));
-    const more = (await catalogSearch(keys, medium)).filter((t) => !seen.has(keyOf(t)));
-    out = all.concat(more.filter((t) => t.matched.length === keys.length), some, more.filter((t) => t.matched.length < keys.length));
+  // Nur Titel, die zu ALLEN Stichworten passen. Bibliothek zuerst, Katalogtreffer füllen auf.
+  // "Neu erschienen" und "Geheimtipp" stehen nicht als Stichwort am Titel, sie wirken über das Jahr bzw. gar nicht.
+  const need = keys.filter((k) => !["neu erschienen", "geheimtipp"].includes(k.de.toLowerCase())).length;
+  const own = (await library(keys, medium).catch(() => [] as Title[])).filter((t) => formFilter(t, keys) && t.matched.length >= need);
+  let out = own;
+  if (own.length < 24) {
+    const seen = new Set(own.map((t) => keyOf(t)));
+    const more = (await catalogSearch(keys, medium)).filter((t) => !seen.has(keyOf(t)) && t.matched.length === keys.filter((k) => !FORM_ONLY.has(k.de.toLowerCase())).length);
+    out = own.concat(more);
   }
   return out.filter(perAuthor(4)).slice(0, 60);
 }

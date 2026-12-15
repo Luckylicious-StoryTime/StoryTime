@@ -217,7 +217,7 @@ export default function Home() {
         <header className="band hero">
           <div className="wrap">
             <h1>Worauf hast du heute Lust?</h1>
-            <p>Wähle Stichworte oder tippe eigene ein. Storytime sucht in Open Library und Google Books nach Titeln, die es auf Deutsch gibt.</p>
+            <p>Wähle Stichworte oder tippe eigene ein. Es kommen nur Titel, die zu allen Stichworten passen und die es auf Deutsch gibt.</p>
             <div className="seg" role="group" aria-label="Was suchst du?">
               {MEDIA.map((x) => (
                 <button key={x.k} type="button" aria-pressed={medium === x.k} onClick={() => setMedium(x.k)}>{x.label}</button>
@@ -227,6 +227,9 @@ export default function Home() {
               <input id="q" type="search" autoComplete="off" value={text}
                 onChange={(e) => { setText(e.target.value); setSel(e.target.value.split(",").map((w) => w.trim()).filter(Boolean)); }}
                 placeholder="z. B. Horror, Kleinstadt" aria-label="Stichworte, mit Komma getrennt" />
+              {text && (
+                <button type="button" className="clear" aria-label="Alle Stichworte löschen" onClick={() => { setText(""); setSel([]); document.getElementById("q")?.focus(); }}>×</button>
+              )}
               <button className="go" type="submit" disabled={busy}>{busy ? "Suche läuft …" : "Vorschläge finden"}</button>
             </form>
             <div className="chips">

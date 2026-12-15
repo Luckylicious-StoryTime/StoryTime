@@ -9,6 +9,9 @@ export const GROUPS: KeywordGroup[] = [
   {
     name: "Genre",
     items: [
+      { de: "Coming-of-Age", ol: "coming of age|bildungsromans|teenagers" },
+      { de: "Jugendbuch", ol: "young adult fiction|juvenile fiction" },
+      { de: "Kinderbuch", ol: "children's fiction|juvenile fiction|children's stories" },
       { de: "Horror", ol: "horror|horror stories|horror fiction|horror tales" },
       { de: "Krimi", ol: "detective and mystery stories|crime|murder" },
       { de: "Thriller", ol: "thrillers|thriller|suspense" },
@@ -78,7 +81,6 @@ export const GROUPS: KeywordGroup[] = [
   {
     name: "Thema",
     items: [
-      { de: "Coming-of-Age", ol: "coming of age|bildungsromans|teenagers" },
       { de: "Freundschaft", ol: "friendship|friends" },
       { de: "Familie", ol: "families" },
       { de: "Außenseiter", ol: "outsiders" },
