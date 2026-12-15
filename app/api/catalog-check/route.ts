@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 // Hilfe zum Aufbau der Storytime-Bibliothek: prüft verschlagwortete Titel im Katalog
-// (Open Library, Google Books) und gibt nur bestätigte deutsche Ausgaben zurück.
+// (Open Library, Deutsche Nationalbibliothek, Google Books) und gibt nur bestätigte deutsche Ausgaben zurück.
 // Liest nur öffentliche Katalogdaten und speichert nichts. Die Datenbank ruft das beim Einpflegen auf.
 
 type Seed = { m: "Buch" | "Comic"; title: string; author: string; keywords: string[] };
@@ -53,6 +53,51 @@ async function openLibrary(s: Seed): Promise<Partial<Row> | null> {
     };
   }
   return null;
+}
+
+// Deutsche Nationalbibliothek: verzeichnet alle deutschen Ausgaben, kostenlos und ohne Tageslimit.
+const xmlText = (s: string) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
+
+async function dnb(s: Seed): Promise<Partial<Row> | null> {
+  const ln = last(s.author);
+  const q = `tit="${core(s.title).replace(/"/g, "")}" and per=${ln}`;
+  const url = `https://services.dnb.de/sru/dnb?version=1.1&operation=searchRetrieve&recordSchema=oai_dc&maximumRecords=10&query=${encodeURIComponent(q)}`;
+  let xml = "";
+  for (let i = 0; i < 2 && !xml; i++) {
+    const r = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(12000) }).catch(() => null);
+    if (r?.ok) xml = await r.text();
+    else if (r && r.status < 500 && r.status !== 429) return null;
+    else await sleep(1500 * (i + 1));
+  }
+  if (!xml) throw new Busy();
+  const recs = xml.split("<recordData>").slice(1).map((rec) => {
+    const all = (tag: string) => [...rec.matchAll(new RegExp(`<dc:${tag}[^>]*>([^<]*)</dc:${tag}>`, "g"))].map((m) => xmlText(m[1]).trim());
+    return { title: all("title")[0] ?? "", creators: all("creator"), publisher: all("publisher")[0] ?? "", date: all("date")[0] ?? "", lang: all("language"), ids: all("identifier"), format: all("format")[0] ?? "", subjects: all("subject") };
+  });
+  const lnN = norm(ln);
+  const hits = recs.filter(
+    (r) =>
+      r.lang.includes("ger") &&
+      r.creators.some((c) => norm(c).includes(lnN)) &&
+      matches(r.title.split(" / ")[0], s.title) &&
+      !/manga/i.test(`${r.title} ${r.publisher} ${r.subjects.join(" ")}`),
+  );
+  if (!hits.length) return null;
+  // Gedruckte Ausgabe mit ISBN bevorzugen, E-Books und Hörbücher nach hinten.
+  const score = (r: (typeof hits)[0]) => (r.ids.some((x) => /^97[89]/.test(x)) ? 2 : 0) - (/e-book|audio|hörbuch|\bcd\b/i.test(`${r.publisher} ${r.format}`) ? 3 : 0);
+  // Bei Reihen und Neuauflagen die früheste Ausgabe nehmen (meist Band 1).
+  const yr = (r: (typeof hits)[0]) => Number(r.date.match(/\d{4}/)?.[0]) || 9999;
+  const r = hits.sort((a, b) => score(b) - score(a) || yr(a) - yr(b))[0];
+  const isbn = r.ids.map((x) => x.split(" ")[0].replace(/-/g, "")).find((x) => /^97[89]\d{10}$/.test(x)) ?? null;
+  const pub = r.publisher.split(" : ").pop()?.trim() || null;
+  return {
+    year: Number(r.date.match(/\d{4}/)?.[0]) || null,
+    publisher: pub,
+    isbn,
+    cover: isbn ? `https://portal.dnb.de/opac/mvb/cover?isbn=${isbn}` : null,
+    link: isbn ? `https://portal.dnb.de/opac.htm?method=simpleSearch&query=${isbn}` : null,
+    pages: Number(r.format.match(/(\d+)\s*Seiten/)?.[1]) || null,
+  };
 }
 
 // Google Books ignoriert die Sprachauswahl oft; bei Comics findet man die deutsche Ausgabe zuverlässig über den Verlag.
@@ -117,11 +162,12 @@ async function googleBooksInner(s: Seed): Promise<Partial<Row> | null> {
 async function check(s: Seed): Promise<Row | { error: true } | null> {
   let busy = false;
   const ol = await openLibrary(s).catch((e) => ((busy = e instanceof Busy), null));
+  const dn = await dnb(s).catch((e) => ((busy = busy || e instanceof Busy), null));
   const gb = await googleBooks(s).catch((e) => ((busy = busy || e instanceof Busy), null));
-  if (!ol && !gb) return busy ? { error: true } : null;
+  if (!ol && !gb && !dn) return busy ? { error: true } : null;
   // Open Library hat das Erscheinungsjahr des Originals und größere Cover, Google Books den Klappentext.
   const keep = (o: Partial<Row> | null) => Object.fromEntries(Object.entries(o ?? {}).filter(([, v]) => v != null));
-  const f: Partial<Row> = { ...keep(gb), ...keep(ol), description: gb?.description ?? null };
+  const f: Partial<Row> = { ...keep(dn), ...keep(gb), ...keep(ol), description: gb?.description ?? null };
   return {
     id: `${core(s.title).slice(0, 60)}|${norm(last(s.author))}`,
     title: s.title,
