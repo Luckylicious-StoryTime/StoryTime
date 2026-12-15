@@ -104,8 +104,8 @@ function gbTitle(i: any, keys: Keyword[], comic: boolean): Title {
   // Bei Comic-Verlagen gilt alles als Comic, außer der Katalog nennt es ausdrücklich Roman/Belletristik.
   // Comic-Verlage wie Cross Cult machen auch Romane: ohne Kategorie zählt es nur als Comic, wenn der Text danach klingt.
   const comicHints = /comic|graphic novel|zeichn|illustr|album|band \d|#\d|sammelband|paperback/i.test(text);
-  const novelHints = /\broman\b|romantasy|bestseller-autorin|erstauflage mit|farbschnitt/i.test(text);
-  const isComic = isComicText(cats) || (comic && !cats && comicHints && !novelHints);
+  const novelHints = /\broman\b|romane|romantasy|fantasy-epos|erzählt |bestseller-autorin|erstauflage mit|farbschnitt/i.test(text);
+  const isComic = isComicText(cats) || (comic && !cats && (comicHints || ((v.pageCount ?? 0) < 400 && !novelHints)));
   return {
     id: `gb:${i.id}`,
     title: cleanTitle(v.subtitle && v.title.length < 4 ? `${v.title}: ${v.subtitle}` : v.title),
