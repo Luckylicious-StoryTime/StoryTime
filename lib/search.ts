@@ -1,5 +1,5 @@
 import { FORM_ONLY, toKeyword, type Keyword } from "./keywords";
-import { aiRefine } from "./ai";
+import { supabase } from "./supabase";
 
 export type Medium = "alle" | "buecher" | "comics";
 
@@ -241,10 +241,39 @@ async function catalogSearch(keys: Keyword[], medium: Medium): Promise<Title[]> 
     .filter(perAuthor(3));
 }
 
+/** Eigene Storytime-Bibliothek: von Claude verschlagwortet, jeder Titel im Katalog als deutsche Ausgabe geprüft. */
+async function library(keys: Keyword[], medium: Medium): Promise<Title[]> {
+  const { data, error } = await supabase.rpc("search_catalog", { words: keys.map((k) => k.de), want: medium, lim: 80 });
+  if (error || !data) return [];
+  return (data as any[]).map((r) => ({
+    id: `st:${r.id}`,
+    title: r.title,
+    authors: r.authors ?? [],
+    year: r.year ?? undefined,
+    cover: r.cover ?? undefined,
+    medium: r.medium,
+    description: r.description ?? undefined,
+    pages: r.pages ?? undefined,
+    publisher: r.publisher ?? undefined,
+    isbn: r.isbn ?? undefined,
+    link: r.link ?? (r.isbn ? `https://books.google.de/books?vid=ISBN${r.isbn}` : ""),
+    sources: ["Storytime"],
+    matched: keys.filter((k) => (r.keywords ?? []).includes(k.de)).map((k) => k.de),
+  }));
+}
+
 export async function search(words: string[], medium: Medium): Promise<Title[]> {
   const keys = words.map(toKeyword).filter((k) => k.de);
   if (!keys.length) return [];
-  const found = await catalogSearch(keys, medium);
-  const refined = await aiRefine(keys, medium, found.slice(0, 60)).catch(() => null);
-  return (refined ?? found).slice(0, 40);
+  const own = (await library(keys, medium).catch(() => [] as Title[])).filter((t) => formFilter(t, keys));
+  // Bibliothek zuerst (passt alle Stichworte am besten), danach füllen Katalogtreffer auf.
+  const all = own.filter((t) => t.matched.length === keys.length);
+  const some = own.filter((t) => t.matched.length < keys.length);
+  let out = all.concat(some);
+  if (all.length < 24) {
+    const seen = new Set(out.map((t) => keyOf(t)));
+    const more = (await catalogSearch(keys, medium)).filter((t) => !seen.has(keyOf(t)));
+    out = all.concat(more.filter((t) => t.matched.length === keys.length), some, more.filter((t) => t.matched.length < keys.length));
+  }
+  return out.filter(perAuthor(4)).slice(0, 60);
 }

@@ -1,8 +1,6 @@
 import { NextResponse } from "next/server";
 import { search, type Medium } from "@/lib/search";
 
-export const maxDuration = 45;
-
 export async function GET(req: Request) {
   const url = new URL(req.url);
   const words = (url.searchParams.get("q") ?? "")
