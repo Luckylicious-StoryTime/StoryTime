@@ -41,7 +41,7 @@ function ResultGrid({ items, onOpen, shelfIds }: { items: Title[]; onOpen: (t: T
     <div className="grid">
       {items.map((t) => (
         <button type="button" className="card" key={t.id} onClick={() => onOpen(t)}>
-          <Cover title={t.title} src={t.cover} />
+          <Cover title={t.title} src={t.cover} isbn={t.isbn} />
           <div className="ci">
             <b className="tt">{t.title}</b>
             <span className="by">{t.authors.slice(0, 2).join(", ")}{t.year ? ` · ${t.year}` : ""}</span>
@@ -275,7 +275,7 @@ export default function Home() {
                     <div className="list" style={{ marginTop: 12 }}>
                       {reading.length ? reading.map((r) => (
                         <div className="now" key={r.id}>
-                          <Cover title={r.title} src={r.cover} />
+                          <Cover title={r.title} src={r.cover} isbn={"isbn" in r ? (r as any).isbn : undefined} />
                           <div style={{ flex: 1 }}>
                             <b>{r.title}</b>
                             <div className="by">{r.authors.join(", ")}</div>
@@ -441,7 +441,7 @@ function ShelfList({ items, onOpen }: { items: ShelfItem[]; onOpen: (s: ShelfIte
     <div className="list">
       {items.map((s) => (
         <button type="button" className="row" key={s.id} onClick={() => onOpen(s)} style={{ textAlign: "left" }}>
-          <Cover title={s.title} src={s.cover} small />
+          <Cover title={s.title} src={s.cover} isbn={"isbn" in s ? (s as any).isbn : undefined} small />
           <div className="t">
             <b>{s.title}</b>
             <span className="by">{s.authors.join(", ")} · {s.medium}</span>

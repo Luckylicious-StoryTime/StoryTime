@@ -37,7 +37,7 @@ export function Detail({ book, item, loggedIn, onStatus, onRemove, onSuggest, on
   return (
     <div className="overlay" role="dialog" aria-modal="true" aria-label={book.title} onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div className="panel">
-        <Cover title={book.title} src={book.cover} />
+        <Cover title={book.title} src={book.cover} isbn={"isbn" in book ? (book as any).isbn : undefined} />
         <div className="pb">
           <button className="x" type="button" aria-label="Schließen" onClick={onClose}>×</button>
           <h2>{book.title}</h2>
