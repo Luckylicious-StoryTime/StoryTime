@@ -76,9 +76,10 @@ async function gbHits(q: string, s: Seed): Promise<any[]> {
 async function googleBooks(s: Seed): Promise<Partial<Row> | null> {
   let hits = await gbHits(`intitle:"${core(s.title)}" inauthor:${last(s.author)}`, s);
   if (!hits.length && s.m === "Comic") {
-    // Alle Verlage gleichzeitig fragen, den ersten mit Treffer (in Listenreihenfolge) nehmen.
-    const all = await Promise.all(COMIC_PUBLISHERS.map((p) => gbHits(`${core(s.title)} inpublisher:${p}`, s).catch(() => [])));
-    hits = all.find((h) => h.length) ?? [];
+    for (const p of COMIC_PUBLISHERS) {
+      hits = await gbHits(`${core(s.title)} inpublisher:${p}`, s);
+      if (hits.length) break;
+    }
   }
   if (!hits.length) return null;
   // Bei Reihen den niedrigsten Band nehmen, sonst den Eintrag mit Cover und Klappentext.
