@@ -19,6 +19,8 @@ export type Title = {
   matched: string[];
   /** Kurze Begründung der KI, warum der Titel passt. */
   reason?: string;
+  /** "genau" = passt zu allen Stichworten, "teilweise" = nur zu einem Teil. */
+  fit?: "genau" | "teilweise";
 };
 
 const DAY = 60 * 60 * 24;
@@ -246,7 +248,7 @@ async function catalogSearch(keys: Keyword[], medium: Medium): Promise<Title[]> 
 
 /** Eigene Storytime-Bibliothek: von Claude verschlagwortet, jeder Titel im Katalog als deutsche Ausgabe geprüft. */
 async function library(keys: Keyword[], medium: Medium): Promise<Title[]> {
-  const { data, error } = await supabase.rpc("search_catalog", { words: keys.map((k) => k.de), want: medium, lim: 80 });
+  const { data, error } = await supabase.rpc("search_catalog", { words: keys.map((k) => k.de), want: medium, lim: 500 });
   if (error || !data) return [];
   return (data as any[]).map((r) => ({
     id: `st:${r.id}`,
@@ -268,15 +270,24 @@ async function library(keys: Keyword[], medium: Medium): Promise<Title[]> {
 export async function search(words: string[], medium: Medium): Promise<Title[]> {
   const keys = words.map(toKeyword).filter((k) => k.de);
   if (!keys.length) return [];
-  // Nur Titel, die zu ALLEN Stichworten passen. Bibliothek zuerst, Katalogtreffer füllen auf.
+  // Zuerst Titel, die zu ALLEN Stichworten passen, danach Titel, die nur zu einem Teil passen
+  // (sortiert nach Anzahl der Treffer). So gibt es auch bei seltenen Kombinationen genug Vorschläge.
   // "Neu erschienen" und "Geheimtipp" stehen nicht als Stichwort am Titel, sie wirken über das Jahr bzw. gar nicht.
   const need = keys.filter((k) => !["neu erschienen", "geheimtipp"].includes(k.de.toLowerCase())).length;
-  const own = (await library(keys, medium).catch(() => [] as Title[])).filter((t) => formFilter(t, keys) && t.matched.length >= need);
-  let out = own;
-  if (own.length < 24) {
+  const own = (await library(keys, medium).catch(() => [] as Title[])).filter((t) => formFilter(t, keys));
+  let exact = own.filter((t) => t.matched.length >= need);
+  if (exact.length < 24) {
     const seen = new Set(own.map((t) => keyOf(t)));
-    const more = (await catalogSearch(keys, medium)).filter((t) => !seen.has(keyOf(t)) && t.matched.length === keys.filter((k) => !FORM_ONLY.has(k.de.toLowerCase())).length);
-    out = own.concat(more);
+    const more = (await catalogSearch(keys, medium).catch(() => [] as Title[])).filter(
+      (t) => !seen.has(keyOf(t)) && t.matched.length === keys.filter((k) => !FORM_ONLY.has(k.de.toLowerCase())).length,
+    );
+    exact = exact.concat(more);
   }
-  return out.filter(perAuthor(4)).slice(0, 60);
+  const partial = own
+    .filter((t) => t.matched.length < need && t.matched.length > 0)
+    .sort((a, b) => b.matched.length - a.matched.length);
+  return [
+    ...exact.filter(perAuthor(4)).map((t) => ({ ...t, fit: "genau" as const })),
+    ...partial.filter(perAuthor(3)).map((t) => ({ ...t, fit: "teilweise" as const })),
+  ].slice(0, 300);
 }

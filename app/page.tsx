@@ -80,6 +80,7 @@ export default function Home() {
   const [text, setText] = useState("Horror, Kleinstadt");
   const [more, setMore] = useState(false);
   const [results, setResults] = useState<Title[] | null>(null);
+  const [shown, setShown] = useState(24);
   const [lastQuery, setLastQuery] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -155,6 +156,7 @@ export default function Home() {
       setError("");
       setLastQuery(words.join(", "));
       try {
+        setShown(24);
         setResults(await fetchTitles(words, m));
       } catch {
         setError("Die Kataloge haben gerade nicht geantwortet. Bitte gleich noch einmal versuchen.");
@@ -334,8 +336,23 @@ export default function Home() {
             ) : (
               <>
                 <div className="bar"><h2>{results.length} Vorschläge für „{lastQuery}“</h2></div>
-                <p className="note">{error || "Sortiert danach, wie viele deiner Stichworte passen. Nur Titel mit deutscher Ausgabe."}</p>
-                {results.length ? <ResultGrid items={results} onOpen={setOpen} shelfIds={shelfIds} /> : !error && (
+                <p className="note">{error || `${results.filter((t) => t.fit !== "teilweise").length} passen zu allen Stichworten, darunter folgen Titel, die zu einem Teil passen. Nur Titel mit deutscher Ausgabe.`}</p>
+                {results.length ? (
+                  <>
+                    {results.slice(0, shown).some((t) => t.fit !== "teilweise") && (
+                      <ResultGrid items={results.slice(0, shown).filter((t) => t.fit !== "teilweise")} onOpen={setOpen} shelfIds={shelfIds} />
+                    )}
+                    {results.slice(0, shown).some((t) => t.fit === "teilweise") && (
+                      <>
+                        <div className="bar"><h2>Passt teilweise</h2></div>
+                        <ResultGrid items={results.slice(0, shown).filter((t) => t.fit === "teilweise")} onOpen={setOpen} shelfIds={shelfIds} />
+                      </>
+                    )}
+                    {shown < results.length && (
+                      <button className="more" type="button" onClick={() => setShown((n) => n + 24)}>Mehr laden ({results.length - shown} weitere)</button>
+                    )}
+                  </>
+                ) : !error && (
                   <p className="empty">{medium === "comics" ? "Keine Comics gefunden. Comics kommen aus Google Books, dafür fehlt noch der Google-Books-Schlüssel." : "Nichts gefunden. Versuch weniger oder andere Stichworte."}</p>
                 )}
               </>

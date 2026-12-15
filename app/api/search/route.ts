@@ -14,6 +14,6 @@ export async function GET(req: Request) {
   const results = await search(words, medium);
   return NextResponse.json(
     { results },
-    { headers: { "Cache-Control": "public, s-maxage=86400, stale-while-revalidate=604800" } },
+    { headers: { "Cache-Control": "public, s-maxage=600, stale-while-revalidate=3600" } },
   );
 }
