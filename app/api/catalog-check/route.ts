@@ -1,0 +1,107 @@
+import { NextResponse } from "next/server";
+
+// Hilfe zum Aufbau der Storytime-Bibliothek: prüft verschlagwortete Titel im Katalog
+// (Open Library, Google Books) und gibt nur bestätigte deutsche Ausgaben zurück.
+// Liest nur öffentliche Katalogdaten und speichert nichts. Die Datenbank ruft das beim Einpflegen auf.
+
+type Seed = { m: "Buch" | "Comic"; title: string; author: string; keywords: string[] };
+type Row = {
+  id: string; title: string; authors: string[]; year: number | null; medium: string; publisher: string | null;
+  isbn: string | null; cover: string | null; description: string | null; link: string | null; keywords: string[]; pages: number | null;
+};
+
+const norm = (s: string) =>
+  s.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/&/g, " und ").replace(/[^a-z0-9]+/g, " ").trim();
+const last = (a: string) => a.trim().split(/\s+/).pop() ?? "";
+const core = (t: string) => norm(t.split(/ [–-] |: /)[0]);
+const matches = (cand: string, want: string) => {
+  const c = norm(cand), w = core(want);
+  return !!w && (c.includes(w) || (c.length > 3 && w.includes(c)));
+};
+
+async function json(url: string) {
+  const r = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(12000) });
+  return r.ok ? r.json() : null;
+}
+
+async function openLibrary(s: Seed): Promise<Partial<Row> | null> {
+  const fields = "key,title,author_name,first_publish_year,cover_i,number_of_pages_median,editions,editions.title,editions.language,editions.isbn,editions.publisher,editions.cover_i";
+  const q = `${core(s.title)} ${last(s.author)} language:ger`;
+  const d: any = await json(`https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&fields=${fields}&limit=5&lang=de`);
+  for (const w of d?.docs ?? []) {
+    if (!(w.author_name ?? []).some((a: string) => norm(a).includes(norm(last(s.author))))) continue;
+    const ed = (w.editions?.docs ?? []).find((e: any) => (e.language ?? []).includes("ger"));
+    if (!ed || !(matches(ed.title ?? "", s.title) || matches(w.title ?? "", s.title))) continue;
+    const cov = ed.cover_i ?? w.cover_i;
+    return {
+      authors: w.author_name.slice(0, 3),
+      year: w.first_publish_year ?? null,
+      publisher: ed.publisher?.[0] ?? null,
+      isbn: (ed.isbn ?? []).find((x: string) => x.length === 13) ?? ed.isbn?.[0] ?? null,
+      cover: cov ? `https://covers.openlibrary.org/b/id/${cov}-L.jpg` : null,
+      link: `https://openlibrary.org${w.key}`,
+      pages: w.number_of_pages_median ?? null,
+    };
+  }
+  return null;
+}
+
+async function googleBooks(s: Seed): Promise<Partial<Row> | null> {
+  const key = process.env.GOOGLE_BOOKS_API_KEY ? `&key=${process.env.GOOGLE_BOOKS_API_KEY}` : "";
+  const q = `intitle:"${core(s.title)}" inauthor:${last(s.author)}`;
+  const d: any = await json(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&langRestrict=de&printType=books&maxResults=15${key}`);
+  const hits = (d?.items ?? [])
+    .map((i: any) => ({ id: i.id, v: i.volumeInfo }))
+    .filter(
+      (h: any) =>
+        h.v?.language === "de" &&
+        matches(`${h.v.title} ${h.v.subtitle ?? ""}`, s.title) &&
+        !/manga/i.test(`${h.v.title} ${h.v.publisher ?? ""} ${(h.v.categories ?? []).join(" ")}`),
+    );
+  if (!hits.length) return null;
+  // Bei Reihen den niedrigsten Band nehmen, sonst den Eintrag mit Cover und Klappentext.
+  const vol = (h: any) => Number((`${h.v.title} ${h.v.subtitle ?? ""}`.match(/(?:band|bd\.?|vol\.?|teil|#)?\s*(\d{1,3})\b/i) ?? [])[1] ?? 0);
+  const score = (h: any) => (h.v.imageLinks ? 4 : 0) + (h.v.description ? 2 : 0) + (s.m === "Comic" ? -Math.min(vol(h), 50) / 10 : 0);
+  const v = hits.sort((a: any, b: any) => score(b) - score(a))[0].v;
+  return {
+    authors: (v.authors ?? [s.author]).slice(0, 3),
+    year: v.publishedDate ? Number(String(v.publishedDate).slice(0, 4)) || null : null,
+    publisher: v.publisher ?? null,
+    isbn: (v.industryIdentifiers ?? []).find((x: any) => x.type === "ISBN_13")?.identifier ?? null,
+    cover: (v.imageLinks?.thumbnail ?? v.imageLinks?.smallThumbnail ?? "").replace("http://", "https://").replace("&edge=curl", "") || null,
+    description: v.description ?? null,
+    link: v.infoLink ?? null,
+    pages: v.pageCount ?? null,
+  };
+}
+
+async function check(s: Seed): Promise<Row | null> {
+  const ol = s.m === "Buch" ? await openLibrary(s).catch(() => null) : null;
+  const gb = await googleBooks(s).catch(() => null);
+  if (!ol && !gb) return null;
+  // Open Library hat das Erscheinungsjahr des Originals und größere Cover, Google Books den Klappentext.
+  const keep = (o: Partial<Row> | null) => Object.fromEntries(Object.entries(o ?? {}).filter(([, v]) => v != null));
+  const f: Partial<Row> = { ...keep(gb), ...keep(ol), description: gb?.description ?? null };
+  return {
+    id: `${core(s.title).slice(0, 60)}|${norm(last(s.author))}`,
+    title: s.title,
+    medium: s.m,
+    keywords: s.keywords,
+    authors: f.authors?.length ? f.authors : [s.author],
+    year: f.year ?? null,
+    publisher: f.publisher ?? null,
+    isbn: f.isbn ?? null,
+    cover: f.cover ?? null,
+    description: f.description ?? null,
+    link: f.link ?? null,
+    pages: f.pages ?? null,
+  };
+}
+
+export const maxDuration = 60;
+
+export async function POST(req: Request) {
+  const seeds: Seed[] = (((await req.json().catch(() => [])) ?? []) as Seed[]).slice(0, 20);
+  const rows = await Promise.all(seeds.map((s) => check(s).catch(() => null)));
+  return NextResponse.json(rows, { headers: { "Cache-Control": "no-store" } });
+}
