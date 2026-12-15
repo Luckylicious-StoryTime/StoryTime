@@ -12,6 +12,10 @@ Gesucht wird in den offenen Katalogen von **Open Library** und **Google Books**,
 
 Eine KI ist bewusst noch nicht eingebaut. Sie kann später als Zusatz dazukommen.
 
+## Konto und Regal
+
+Anmeldung mit E-Mail und Passwort über Supabase (siehe `supabase/README.md`). Nach der ersten Anmeldung fragt ein Einrichtungsassistent nach Name, Bücher/Comics, Lieblingsgenres, drei Lieblingsbüchern und Jahresziel. Das Regal kennt Merkliste, Lese gerade und Gelesen mit Sternen und Notiz. „Vorschläge für dich“ entstehen aus den Lieblingsgenres und gut bewerteten Büchern.
+
 ## Lokal starten
 
 ```bash
